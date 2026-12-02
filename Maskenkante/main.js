@@ -21,6 +21,8 @@ const { batchPlay } = action;
 const MARGIN = 80;             // Randzugabe um die Auswahl (Reichweite der Filter)
 const DRAFT_PIXELS = 4e6;      // ab dieser Bereichsgröße Entwurfs-Vorschau beim Ziehen
 const PARAMS = ["smooth", "feather", "contrast", "shift", "transition"];
+const DETECT_MAX_SIDE = 1600;  // Kantenerkennung rechnet auf höchstens dieser Kantenlänge
+const TOL_KEY = "maskenkante.tolerance";
 
 let session = null;
 let maskView = false;
@@ -128,16 +130,18 @@ function initControls() {
       def: Number(slider.getAttribute("value")) || 0,
     };
     controls[name] = c;
+    // Toleranz der Kantenerkennung hat eine eigene Reaktion
+    const onChange = name === "tolerance" ? toleranceChanged : valuesChanged;
     field.value = formatValue(name, c.def);
 
     // Ziehen: Entwurf, Loslassen: volle Qualität
     slider.addEventListener("input", () => {
       field.value = formatValue(name, Number(slider.value) || 0);
-      valuesChanged("draft");
+      onChange("draft");
     });
     slider.addEventListener("change", () => {
       field.value = formatValue(name, Number(slider.value) || 0);
-      valuesChanged("full");
+      onChange("full");
     });
 
     const commitField = () => {
@@ -145,7 +149,7 @@ function initControls() {
       const parsed = parseFloat(cleaned);
       const before = Number(slider.value);
       const v = setControl(name, isNaN(parsed) ? before : parsed);
-      if (v !== before) valuesChanged("full");
+      if (v !== before) onChange("full");
     };
     field.addEventListener("change", commitField);
     field.addEventListener("keydown", (e) => {
@@ -156,7 +160,7 @@ function initControls() {
         const step = (e.shiftKey ? c.bigStep : c.step) * (e.key === "ArrowUp" ? 1 : -1);
         const before = Number(slider.value);
         const v = setControl(name, before + step);
-        if (v !== before) valuesChanged("full");
+        if (v !== before) onChange("full");
       }
     });
 
@@ -164,7 +168,7 @@ function initControls() {
     const reset = () => {
       const before = Number(slider.value);
       setControl(name, c.def);
-      if (before !== c.def) valuesChanged("full");
+      if (before !== c.def) onChange("full");
     };
     slider.addEventListener("dblclick", reset);
     row.querySelector("sp-label").addEventListener("dblclick", reset);
@@ -421,6 +425,7 @@ async function renderPreview(v, quality) {
     const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Maskenkorrektur" });
     await writeMask(session, out);
     await ctx.hostControl.resumeHistory(hid, true);
+    detectCache = null; // Maske hat sich geändert
     session.lastPreviewStateId = doc.activeHistoryState.id;
   }, { commandName: "Maskenkorrektur" });
 }
@@ -481,6 +486,26 @@ async function onApply() {
   setStatus("Übernommen. Nächsten Bereich auswählen und weiter korrigieren.");
 }
 
+// Maske auf den Stand vor der laufenden Korrektur zurücksetzen
+async function revertSession() {
+  await core.executeAsModal(async (ctx) => {
+    const doc = app.activeDocument;
+    if (!doc || doc.id !== session.docId) {
+      throw new UserError("Bitte das Dokument der laufenden Korrektur aktivieren.");
+    }
+    const cur = doc.activeHistoryState;
+    const base = findHistoryState(doc, session.baseStateId);
+    if (session.lastPreviewStateId && cur && cur.id === session.lastPreviewStateId && base) {
+      doc.activeHistoryState = base;
+    } else {
+      const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Maskenkorrektur verwerfen" });
+      await writeMask(session, session.B);
+      await ctx.hostControl.resumeHistory(hid, true);
+    }
+  }, { commandName: "Maskenkorrektur verwerfen" });
+  detectCache = null;
+}
+
 async function onCancel() {
   await waitForRender();
   if (!session) {
@@ -489,21 +514,7 @@ async function onCancel() {
     return;
   }
   try {
-    await core.executeAsModal(async (ctx) => {
-      const doc = app.activeDocument;
-      if (!doc || doc.id !== session.docId) {
-        throw new UserError("Bitte das Dokument der laufenden Korrektur aktivieren.");
-      }
-      const cur = doc.activeHistoryState;
-      const base = findHistoryState(doc, session.baseStateId);
-      if (session.lastPreviewStateId && cur && cur.id === session.lastPreviewStateId && base) {
-        doc.activeHistoryState = base;
-      } else {
-        const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Maskenkorrektur verwerfen" });
-        await writeMask(session, session.B);
-        await ctx.hostControl.resumeHistory(hid, true);
-      }
-    }, { commandName: "Maskenkorrektur verwerfen" });
+    await revertSession();
     session = null;
     setShowOriginal(false);
     resetSliders();
@@ -530,6 +541,139 @@ async function onToggleView() {
     setStatus(explain(err), "error");
   }
   updateViewButton();
+}
+
+// ================================================================ Kantenerkennung
+
+let detectCache = null;     // verkleinerte Maske für die Analyse
+let lastDetectSelKey = null; // Auswahl, die die Erkennung zuletzt erzeugt hat
+
+function toleranceChanged(quality) {
+  localStorage.setItem(TOL_KEY, String(Number(controls.tolerance.slider.value) || 0));
+  if (quality !== "full") return;
+  // Nur neu erkennen, wenn die aktuelle Auswahl noch von der Erkennung stammt
+  if (lastDetectSelKey) redetect();
+}
+
+async function redetect() {
+  await waitForRender();
+  // Läuft schon eine Korrektur auf der erkannten Auswahl: erst zurücknehmen,
+  // neu erkennen und dann mit den aktuellen Reglerwerten wieder anzeigen
+  const hadSession = session && session.selKey === lastDetectSelKey;
+  if (hadSession) {
+    try {
+      await revertSession();
+      session = null;
+    } catch (err) {
+      setStatus(explain(err), "error");
+      return;
+    }
+  }
+  await runDetection(true);
+  if (hadSession && lastDetectSelKey) requestRender("full");
+}
+
+async function readMaskForAnalysis(doc, layerId, docW, docH) {
+  const k = Math.max(1, Math.max(docW, docH) / DETECT_MAX_SIDE);
+  const full = { left: 0, top: 0, right: docW, bottom: docH };
+  const opts = { documentID: doc.id, layerID: layerId, kind: "user", sourceBounds: full };
+  if (k > 1) {
+    opts.targetSize = { width: Math.max(1, Math.round(docW / k)), height: Math.max(1, Math.round(docH / k)) };
+  }
+  const res = await imaging.getLayerMask(opts);
+  let raw, w, h, size;
+  try {
+    raw = await res.imageData.getData({ chunky: true });
+    w = res.imageData.width;
+    h = res.imageData.height;
+    size = res.imageData.componentSize;
+  } finally {
+    res.imageData.dispose();
+  }
+  const maxVal = size === 16 ? 32768 : size === 32 ? 1 : 255;
+  let data = MaskMath.toFloat(raw, maxVal);
+  // Liefert Photoshop nur einen Teil der Maske, auf Dokumentgröße ergänzen
+  const sb = res.sourceBounds;
+  if (sb && (sb.left !== 0 || sb.top !== 0 || sb.right !== docW || sb.bottom !== docH)) {
+    const sx = (sb.right - sb.left) / w, sy = (sb.bottom - sb.top) / h;
+    const tw = Math.round(docW / sx), th = Math.round(docH / sy);
+    const got = {
+      left: Math.round(sb.left / sx), top: Math.round(sb.top / sy),
+      right: Math.round(sb.left / sx) + w, bottom: Math.round(sb.top / sy) + h,
+    };
+    data = placeInRect(data, got, { left: 0, top: 0, right: tw, bottom: th });
+    w = tw;
+    h = th;
+  }
+  return { docId: doc.id, layerId, data, w, h, sx: docW / w, sy: docH / h };
+}
+
+async function runDetection(isRedo) {
+  await waitForRender();
+  const tolerance = Number(controls.tolerance.slider.value) || 0;
+  try {
+    let found = true;
+    await core.executeAsModal(async (ctx) => {
+      const doc = app.activeDocument;
+      if (!doc) throw new UserError("Kein Dokument geöffnet.");
+      const layer = await getActiveLayer();
+      if (!layer.hasUserMask) throw new UserError("Die aktive Ebene „" + layer.name + "“ hat keine Ebenenmaske.");
+      const docW = Math.round(Number(doc.width));
+      const docH = Math.round(Number(doc.height));
+
+      if (isRedo) {
+        const sel = await getSelectionInfo();
+        if (!sel || sel.key !== lastDetectSelKey) {
+          lastDetectSelKey = null; // Auswahl wurde inzwischen verändert
+          return;
+        }
+      }
+
+      if (!detectCache || detectCache.docId !== doc.id || detectCache.layerId !== layer.layerID) {
+        detectCache = await readMaskForAnalysis(doc, layer.layerID, docW, docH);
+      }
+      const c = detectCache;
+      const selA = MaskMath.detectHardEdges(c.data, c.w, c.h, { tolerance, scale: c.sx });
+      const rect = MaskMath.boundsAbove(selA, c.w, c.h, c.sx, c.sy, 1 / 255, 2, docW, docH);
+      if (!rect) {
+        found = false;
+        return;
+      }
+      const buffer = MaskMath.upsampleRegionToUint8(selA, c.w, c.h, c.sx, c.sy, rect);
+      const opts = {
+        width: rect.right - rect.left, height: rect.bottom - rect.top,
+        components: 1, chunky: true, colorSpace: "Grayscale",
+      };
+      let imageData;
+      try {
+        imageData = await imaging.createImageDataFromBuffer(buffer, opts);
+      } catch (e) {
+        imageData = await imaging.createImageDataFromBuffer(buffer, Object.assign({ colorProfile: "Gray Gamma 2.2" }, opts));
+      }
+      const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Harte Kanten auswählen" });
+      try {
+        await imaging.putSelection({
+          documentID: doc.id,
+          imageData,
+          replace: true,
+          targetBounds: { left: rect.left, top: rect.top },
+        });
+      } finally {
+        imageData.dispose();
+      }
+      await ctx.hostControl.resumeHistory(hid, true);
+      const sel = await getSelectionInfo();
+      lastDetectSelKey = sel ? sel.key : null;
+    }, { commandName: "Harte Kanten auswählen" });
+
+    if (!found) {
+      setStatus("Keine harten Kanten gefunden. Toleranz erhöhen?", "error");
+    } else if (lastDetectSelKey) {
+      setStatus("Harte Kanten ausgewählt. Jetzt die Regler bewegen. Mit dem Lasso kannst du die Auswahl noch ergänzen (Umschalt) oder verkleinern (Alt).", "active");
+    }
+  } catch (err) {
+    setStatus(explain(err), "error");
+  }
 }
 
 // ================================================================ Vorgaben
@@ -691,6 +835,11 @@ function initPresets() {
 
 initControls();
 initPresets();
+{
+  const savedTol = localStorage.getItem(TOL_KEY);
+  if (savedTol !== null) setControl("tolerance", Number(savedTol));
+}
+$("detect").addEventListener("click", () => runDetection(false));
 $("highQuality").checked = highQuality;
 $("highQuality").addEventListener("change", () => {
   highQuality = !!$("highQuality").checked;
@@ -705,28 +854,43 @@ $("cancel").addEventListener("click", onCancel);
 $("toggleView").addEventListener("click", onToggleView);
 updateViewButton();
 
-// Taste N im Bedienfeld: Maske/Bild umschalten (nicht beim Tippen in Zahlenfeldern)
-document.addEventListener("keydown", (e) => {
-  const tag = (e.target && e.target.tagName || "").toLowerCase();
-  if (tag === "sp-textfield" || tag === "input") return;
-  if ((e.key === "n" || e.key === "N") && !e.metaKey && !e.ctrlKey && !e.altKey) {
-    e.preventDefault();
-    onToggleView();
-  }
-});
+// Taste N im Bedienfeld: Maske/Bild umschalten.
+// Photoshop gibt Tasten nur an ein Bedienfeld weiter, in dem ein Element den Fokus hat.
+// Schaltflächen und Regler sind bewusst nicht fokussierbar (Tab nur über Zahlenfelder),
+// deshalb bekommt bei jedem Klick ins Bedienfeld ein unsichtbares Eingabefeld den Fokus.
+// Photoshop erlaubt keine Tastaturbefehle für Plugin-Menübefehle, daher kein Menüeintrag.
+const keySink = $("keySink");
 
-// Menübefehl unter Plug-ins → Maskenkante (dort per Tastaturbefehl belegbar, sofern Photoshop das anbietet)
-try {
-  require("uxp").entrypoints.setup({
-    commands: {
-      toggleMaskView: () => onToggleView(),
-    },
-    panels: {
-      maskenkantePanel: {
-        show() {},
-      },
-    },
-  });
-} catch (e) {
-  console.warn("entrypoints.setup fehlgeschlagen", e);
+function focusKeySink() {
+  try {
+    keySink.focus();
+  } catch (e) { /* egal */ }
 }
+
+function isTextEntry(el) {
+  const tag = ((el && el.tagName) || "").toLowerCase();
+  return el !== keySink && (tag === "sp-textfield" || tag === "input" || tag === "textarea");
+}
+
+document.addEventListener("mousedown", (e) => {
+  // Zahlenfelder und Namensfeld behalten ihren eigenen Fokus
+  let el = e.target;
+  while (el && el !== document.body) {
+    if (isTextEntry(el) || (el.tagName || "").toLowerCase() === "sp-picker") return;
+    el = el.parentElement;
+  }
+  setTimeout(focusKeySink, 0);
+}, true);
+
+function onPanelKey(e) {
+  if (isTextEntry(e.target)) return;
+  const isN = e.key === "n" || e.key === "N" || e.code === "KeyN";
+  if (isN && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    e.preventDefault();
+    keySink.value = "";
+    onToggleView().then(focusKeySink);
+  }
+}
+document.addEventListener("keydown", onPanelKey, true);
+// Eingetippte Zeichen im unsichtbaren Feld nicht ansammeln
+keySink.addEventListener("input", () => { keySink.value = ""; });

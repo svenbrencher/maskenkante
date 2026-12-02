@@ -24,6 +24,20 @@ Für eine dauerhafte Installation ohne Developer Tool: Im UXP Developer Tool üb
 4. **Anwenden** übernimmt die Korrektur. **Verwerfen** stellt die Maske wieder her. Danach stehen die Regler wieder auf den Standardwerten und das Vorgaben-Menü auf „Vorgabe wählen“.
 5. Danach den nächsten Bereich auswählen und von vorn beginnen. Wenn du eine neue Auswahl machst, ohne vorher auf „Anwenden“ zu klicken, bleibt die vorherige Korrektur einfach erhalten.
 
+### Harte Kanten automatisch auswählen
+
+Statt mit dem Lasso kannst du die Auswahl auch automatisch erstellen lassen:
+
+1. Ebene mit Maske aktivieren und **Harte Kanten auswählen** klicken.
+2. Das Plugin wählt einen Streifen entlang aller Maskenkanten aus, die hart sein sollten, also Haut, Kleidung und Gegenstände. Bereiche mit Haaren oder feinen halbtransparenten Strukturen werden ausgelassen, ebenso ihre direkte Umgebung.
+3. Mit **Toleranz** steuerst du, wie streng das passiert:
+   - Höhere Werte erfassen mehr Kanten.
+   - Niedrigere Werte halten mehr Abstand zu Haaren.
+   - Solange die erkannte Auswahl aktiv ist, wird sie bei jeder Änderung der Toleranz neu berechnet, auch während einer laufenden Korrektur.
+4. Bei Bedarf mit dem Lasso nachbessern: mit Umschalt ergänzen, mit Alt abziehen. Danach die Regler wie gewohnt benutzen.
+
+Die Erkennung arbeitet bei großen Bildern auf einer verkleinerten Kopie der Maske (höchstens 1600 Pixel Kantenlänge) und ist deshalb schnell.
+
 ### Bedienung der Regler
 
 - Alle Regler laufen in 0,1er-Schritten.
@@ -57,8 +71,9 @@ Die Vorgaben werden im Plugin selbst gespeichert und bleiben über Neustarts von
 ### Maske/Bild umschalten
 
 - Über den Button oben im Bedienfeld.
-- Mit der **Taste N**, solange das Bedienfeld aktiv ist, also nachdem du hineingeklickt hast.
-- Über den Menübefehl **Plug-ins → Maskenkante → Maske/Bild umschalten**. Wenn Photoshop es zulässt, kannst du diesem Befehl unter **Bearbeiten → Tastaturbefehle** eine eigene Taste zuweisen.
+- Mit der **Taste N**, solange das Bedienfeld den Fokus hat, also nachdem du hineingeklickt hast und kein Zahlenfeld aktiv ist.
+
+Photoshop erlaubt keine eigenen Tastaturbefehle für Plugin-Befehle. Deshalb gibt es dafür keinen Menüeintrag.
 
 ## Gut zu wissen
 

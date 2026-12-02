@@ -207,6 +207,110 @@ var MaskMath = (function () {
     return out;
   }
 
+  // ---------------------------------------------------------- Kantenerkennung
+
+  function gradientMagnitude(M, w, h) {
+    const out = new Float32Array(M.length);
+    for (let y = 0; y < h; y++) {
+      const ym = y > 0 ? y - 1 : 0;
+      const yp = y < h - 1 ? y + 1 : h - 1;
+      for (let x = 0; x < w; x++) {
+        const xm = x > 0 ? x - 1 : 0;
+        const xp = x < w - 1 ? x + 1 : w - 1;
+        const dx = (M[y * w + xp] - M[y * w + xm]) * 0.5;
+        const dy = (M[yp * w + x] - M[ym * w + x]) * 0.5;
+        out[y * w + x] = Math.sqrt(dx * dx + dy * dy);
+      }
+    }
+    return out;
+  }
+
+  // Quadratischer Maximumfilter (separierbar)
+  function maxFilter(src, w, h, r) {
+    if (r <= 0) return Float32Array.from(src);
+    const tmp = new Float32Array(src.length);
+    const out = new Float32Array(src.length);
+    for (let y = 0; y < h; y++) {
+      const o = y * w;
+      for (let x = 0; x < w; x++) {
+        let m = 0;
+        const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r);
+        for (let xx = x0; xx <= x1; xx++) if (src[o + xx] > m) m = src[o + xx];
+        tmp[o + x] = m;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r);
+      for (let x = 0; x < w; x++) {
+        let m = 0;
+        for (let yy = y0; yy <= y1; yy++) if (tmp[yy * w + x] > m) m = tmp[yy * w + x];
+        out[y * w + x] = m;
+      }
+    }
+    return out;
+  }
+
+  function smoothstep(a, b, x) {
+    const t = clamp01((x - a) / (b - a));
+    return t * t * (3 - 2 * t);
+  }
+
+  /*
+   * Findet Kanten, die hart sein sollten (Haut, Kleidung), und lässt Haare aus.
+   * Liefert eine weiche Auswahl 0..1 entlang dieser Kanten (beidseitig).
+   *
+   * Zwei Messgrößen je Ort, beide so normiert, dass eine einzelne gerade Kante ~1 ergibt:
+   *  - C "Kantendichte": weichgezeichneter Gradientenbetrag · σ√2π.
+   *    Eine Kontur -> ~1, viele Haarsträhnen nebeneinander -> deutlich mehr.
+   *  - P "Halbtransparenz": weichgezeichnetes 4·m·(1−m) · σ√2π ≈ Breite der
+   *    halbtransparenten Zone in Pixeln. Harte Kante schmal, Haare breit.
+   * Jeweils das lokale Maximum entscheidet, damit Haare auch ihre Nachbarschaft sperren.
+   *
+   * opts: { tolerance 0..100 (höher = mehr wird als hart akzeptiert), scale (Verkleinerungsfaktor
+   *         der Analyse gegenüber dem Original), sigma (Analyse-Radius in Analyse-Pixeln) }
+   */
+  function detectHardEdges(M, w, h, opts) {
+    const o = opts || {};
+    const tol = o.tolerance === undefined ? 50 : o.tolerance;
+    const k = o.scale || 1;
+    const sigma = o.sigma || 4;
+    const f = 0.6 + (0.8 * tol) / 100; // Toleranz-Faktor 0.6..1.4
+    const norm = sigma * Math.sqrt(2 * Math.PI);
+    const n = M.length;
+
+    const C = gaussianBlur(gradientMagnitude(M, w, h), w, h, sigma);
+    const P0 = new Float32Array(n);
+    for (let i = 0; i < n; i++) P0[i] = 4 * M[i] * (1 - M[i]);
+    const P = gaussianBlur(P0, w, h, sigma);
+    for (let i = 0; i < n; i++) {
+      C[i] *= norm;
+      P[i] *= norm;
+    }
+
+    // Füllgrad der Umgebung: echte Kante trennt voll von leer (~0.5),
+    // eine einzelne dünne Strähne liegt in fast leerer Umgebung
+    const B = gaussianBlur(M, w, h, 2 * sigma);
+
+    const r = Math.ceil(2.5 * sigma);
+    const Cpk = maxFilter(C, w, h, r);
+    const Ppk = maxFilter(P, w, h, r);
+
+    // Schwellen (bei Toleranz 50)
+    const cLo = 1.45 * f, cHi = 2.1 * f;
+    // Halbtransparenz in Original-Pixeln gedacht, nach unten durch die Analyse-Auflösung begrenzt
+    const pLo = Math.max(1.1, 3 / k) * f;
+    const pHi = pLo + Math.max(1.0, 4 / k) * f;
+
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const band = smoothstep(0.12, 0.3, C[i]) * smoothstep(0.04, 0.15, Math.min(B[i], 1 - B[i]));
+      if (band === 0) continue;
+      const hair = Math.max(smoothstep(cLo, cHi, Cpk[i]), smoothstep(pLo, pHi, Ppk[i]));
+      out[i] = band * (1 - hair);
+    }
+    return gaussianBlur(out, w, h, 1);
+  }
+
   // ---------------------------------------------------------- Skalierung (Entwurf)
 
   function downsample(src, w, h, s) {
@@ -248,6 +352,49 @@ var MaskMath = (function () {
     return out;
   }
 
+  // Bereich (Original-Koordinaten), in dem src > thr ist; null wenn leer
+  function boundsAbove(src, w, h, sx, sy, thr, pad, fullW, fullH) {
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (src[y * w + x] > thr) {
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 < 0) return null;
+    return {
+      left: Math.max(0, Math.floor((x0 - 1) * sx) - pad),
+      top: Math.max(0, Math.floor((y0 - 1) * sy) - pad),
+      right: Math.min(fullW, Math.ceil((x1 + 2) * sx) + pad),
+      bottom: Math.min(fullH, Math.ceil((y1 + 2) * sy) + pad),
+    };
+  }
+
+  // Skaliert src (w×h, Faktor sx/sy) bilinear auf den Bereich rect in Originalgröße, als 8 Bit
+  function upsampleRegionToUint8(src, w, h, sx, sy, rect) {
+    const rw = rect.right - rect.left;
+    const rh = rect.bottom - rect.top;
+    const out = new Uint8Array(rw * rh);
+    for (let j = 0; j < rh; j++) {
+      let fy = (rect.top + j + 0.5) / sy - 0.5;
+      fy = fy < 0 ? 0 : fy > h - 1 ? h - 1 : fy;
+      const y0 = fy | 0, y1 = Math.min(h - 1, y0 + 1), ty = fy - y0;
+      for (let i = 0; i < rw; i++) {
+        let fx = (rect.left + i + 0.5) / sx - 0.5;
+        fx = fx < 0 ? 0 : fx > w - 1 ? w - 1 : fx;
+        const x0 = fx | 0, x1 = Math.min(w - 1, x0 + 1), tx = fx - x0;
+        const a = src[y0 * w + x0] + (src[y0 * w + x1] - src[y0 * w + x0]) * tx;
+        const b = src[y1 * w + x0] + (src[y1 * w + x1] - src[y1 * w + x0]) * tx;
+        out[j * rw + i] = Math.round(clamp01(a + (b - a) * ty) * 255);
+      }
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------- Umwandlung
 
   function toFloat(arr, maxVal) {
@@ -271,6 +418,9 @@ var MaskMath = (function () {
     processMask,
     transitionWeight,
     blend,
+    detectHardEdges,
+    boundsAbove,
+    upsampleRegionToUint8,
     downsample,
     upsample,
     toFloat,

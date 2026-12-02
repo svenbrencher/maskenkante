@@ -50,6 +50,23 @@
     .buttons { display: flex; flex-direction: row; margin-top: 8px; }
     .buttons sp-button { flex: 1; }
     .buttons sp-button + sp-button { margin-left: 8px; }
+    .detect {
+      border-top: 1px solid var(--uxp-host-border-color, rgba(128,128,128,0.35));
+      border-bottom: 1px solid var(--uxp-host-border-color, rgba(128,128,128,0.35));
+      padding: 12px 0 0;
+      margin-bottom: 14px;
+    }
+    .detect sp-button { width: 100%; margin-bottom: 10px; }
+    #keySink {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      border: 0;
+      padding: 0;
+    }
     #status {
       margin-top: 14px;
       min-height: 36px;
@@ -93,6 +110,20 @@
   </div>
 
   <!-- Regler werden von main.js über data-param verdrahtet. Regler selbst sind per Tab nicht erreichbar. -->
+  <!-- Kantenerkennung -->
+  <div class="detect">
+    <sp-button id="detect" variant="secondary" tabindex="-1"
+      title="Wählt alle Maskenkanten aus, die hart sein sollten (Haut, Kleidung). Haare werden ausgelassen.">Harte Kanten auswählen</sp-button>
+    <div class="row" data-param="tolerance" data-unit="%" data-step="1" data-step-big="10"
+         title="Höher: mehr Kanten gelten als hart. Niedriger: vorsichtiger in der Nähe von Haaren. Doppelklick setzt zurück.">
+      <div class="head">
+        <sp-label>Toleranz</sp-label>
+        <sp-textfield></sp-textfield>
+      </div>
+      <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="50"></sp-slider>
+    </div>
+  </div>
+
   <div class="row" data-param="smooth" data-unit="Px"
        title="Begradigt und rundet die Kontur, Zacken verschwinden. Doppelklick setzt zurück.">
     <div class="head">
@@ -144,6 +175,9 @@
   </div>
 
   <div id="status">Ebene mit Maske wählen, Bereich auswählen, Regler bewegen.</div>
+
+  <!-- Unsichtbarer Fokus-Empfänger: damit Photoshop Tasten (N) an das Bedienfeld weitergibt -->
+  <input type="text" id="keySink" tabindex="-1" aria-hidden="true">
 
   <script src="maskmath.js"></script>
   <script src="main.js"></script>
