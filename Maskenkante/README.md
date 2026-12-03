@@ -2,6 +2,10 @@
 
 Mit diesem Bedienfeld korrigierst du eine Ebenenmaske **nur innerhalb einer Auswahl**: glätten, Kontrast geben, Kante verschieben. Haardetails außerhalb der Auswahl bleiben unverändert.
 
+## Plugin installieren
+
+Am einfachsten über die `.ccx`-Datei aus den [Releases auf GitHub](https://github.com/svenbrencher/maskenkante/releases/latest): doppelklicken, Hinweis bestätigen, Photoshop neu starten.
+
 ## Plugin laden (Entwicklermodus)
 
 1. Photoshop → **Einstellungen → Plug-ins** → „Entwicklermodus aktivieren“ anhaken und Photoshop neu starten.

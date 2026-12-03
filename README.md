@@ -15,11 +15,20 @@ Adobe Photoshop 2023 (24.0) oder neuer, entwickelt und getestet mit Photoshop 28
 
 ## Installation
 
+1. Unter [Releases](https://github.com/svenbrencher/maskenkante/releases/latest) die Datei `maskenkante-….ccx` herunterladen.
+2. Die Datei doppelklicken. Die Creative-Cloud-App installiert das Plugin. Den Hinweis, dass das Plugin nicht aus dem Adobe Marketplace stammt, bestätigen.
+3. Photoshop neu starten. Das Bedienfeld findest du unter **Plug-ins → Maskenkante**.
+
+Deinstallieren lässt es sich in der Creative-Cloud-App unter **Stock & Marketplace → Plug-ins**.
+
+### Entwicklerversion laden
+
+Wer am Code arbeiten möchte:
+
 1. Repository herunterladen (**Code → Download ZIP**) und entpacken.
 2. In Photoshop unter **Einstellungen → Plug-ins** den Entwicklermodus aktivieren und Photoshop neu starten.
 3. Das **UXP Developer Tool** aus der Creative-Cloud-App installieren und starten.
 4. **Add Plugin** wählen, die Datei `Maskenkante/manifest.json` auswählen und das Plugin mit **••• → Load** laden.
-5. Das Bedienfeld findest du unter **Plug-ins → Maskenkante**.
 
 Die ausführliche Anleitung steht in [Maskenkante/README.md](Maskenkante/README.md).
 
