@@ -1,5 +1,4 @@
 # Maskenkante
-<img width="374" height="766" alt="Maskenkante" src="https://github.com/user-attachments/assets/99730954-1579-4e4f-9d28-9d6f6ce3e7ad" />
 
 Ein Photoshop-Bedienfeld (UXP-Plugin), das Ebenenmasken **gezielt innerhalb einer Auswahl** verfeinert. Harte Kanten wie Haut oder Kleidung werden sauber, Haardetails bleiben erhalten.
 
@@ -34,3 +33,5 @@ Die ausführliche Anleitung steht in [Maskenkante/README.md](Maskenkante/README.
 ## Lizenz
 Erstellt mit Claude Code
 [MIT](LICENSE) © Sven Brencher
+
+<img width="374" height="766" alt="Maskenkante" src="https://github.com/user-attachments/assets/99730954-1579-4e4f-9d28-9d6f6ce3e7ad" />
