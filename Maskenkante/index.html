@@ -3,11 +3,26 @@
 <head>
   <meta charset="utf-8">
   <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+    }
     body {
       color: var(--uxp-host-text-color);
       font-size: var(--uxp-host-font-size);
+    }
+    /* Eigener Scrollbereich: Photoshop scrollt Plugin-Bedienfelder nicht von selbst */
+    #scroller {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
       padding: 10px 14px;
-      margin: 0;
     }
     .presets { margin-bottom: 14px; }
     .presetRow { display: flex; flex-direction: row; align-items: center; }
@@ -47,16 +62,34 @@
       box-sizing: border-box;
     }
 
-    .buttons { display: flex; flex-direction: row; margin-top: 8px; }
-    .buttons sp-button { flex: 1; }
-    .buttons sp-button + sp-button { margin-left: 8px; }
-    .detect {
+    /* Buttons nebeneinander; wird es zu eng, rutschen sie in die nächste Zeile */
+    .buttons { display: flex; flex-direction: row; flex-wrap: wrap; margin-top: 8px; margin-right: -8px; }
+    .buttons sp-button { flex: 1 1 110px; margin: 0 8px 8px 0; white-space: nowrap; }
+    /* Aufklappbare Bereiche */
+    /* Aufklappbare Bereiche im Stil des Eigenschaften-Bedienfelds */
+    .section {
       border-top: 1px solid var(--uxp-host-border-color, rgba(128,128,128,0.35));
-      border-bottom: 1px solid var(--uxp-host-border-color, rgba(128,128,128,0.35));
-      padding: 12px 0 0;
-      margin-bottom: 14px;
     }
-    .detect sp-button { width: 100%; margin-bottom: 10px; }
+    .section-head {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      padding: 12px 0 10px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .section-head .chev {
+      width: 12px;
+      height: 12px;
+      margin-right: 14px;
+    }
+    .section-body { padding: 2px 0 14px 0; }
+    #detect { width: 100%; margin-bottom: 10px; }
+    .selButtons { margin-top: 0; align-items: center; }
+    .selButtons sp-button { flex: 1 1 130px; }
+    .selButtons sp-action-button { flex: 0 0 auto; margin: 0 8px 8px 0; min-width: 28px; }
+    .selButtons .trash { width: 16px; height: 16px; }
+    .wide { width: 100%; margin-top: 4px; }
     #keySink {
       position: absolute;
       left: 0;
@@ -78,6 +111,7 @@
   </style>
 </head>
 <body>
+<div id="scroller">
   <!-- Vorgaben -->
   <div class="presets">
     <div class="presetRow">
@@ -110,71 +144,113 @@
   </div>
 
   <!-- Regler werden von main.js über data-param verdrahtet. Regler selbst sind per Tab nicht erreichbar. -->
-  <!-- Kantenerkennung -->
-  <div class="detect">
-    <sp-button id="detect" variant="secondary" tabindex="-1"
-      title="Wählt alle Maskenkanten aus, die hart sein sollten (Haut, Kleidung). Haare werden ausgelassen.">Harte Kanten auswählen</sp-button>
-    <div class="row" data-param="tolerance" data-unit="%" data-step="1" data-step-big="10"
-         title="Höher: mehr Kanten gelten als hart. Niedriger: vorsichtiger in der Nähe von Haaren. Doppelklick setzt zurück.">
-      <div class="head">
-        <sp-label>Toleranz</sp-label>
-        <sp-textfield></sp-textfield>
+
+  <div class="section" data-section="detect">
+    <div class="section-head"><img class="chev" src="icons/chevron-down.svg" alt=""><span>Harte Kanten auswählen</span></div>
+    <div class="section-body">
+      <sp-button id="detect" variant="secondary" tabindex="-1"
+        title="Wählt alle Maskenkanten aus, die hart sein sollten (Haut, Kleidung). Haare werden ausgelassen.">Harte Kanten auswählen</sp-button>
+      <div class="row" data-param="tolerance" data-unit="%" data-step="1" data-step-big="10"
+           title="Höher: mehr Kanten gelten als hart. Niedriger: vorsichtiger in der Nähe von Haaren. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Toleranz</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="50"></sp-slider>
       </div>
-      <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="50"></sp-slider>
+      <div class="buttons selButtons">
+        <sp-button id="selSave" variant="secondary" tabindex="-1"
+          title="Speichert die aktuelle Auswahl als Kanal „Maskenkante Auswahl“ (ein vorhandener wird ersetzt).">Auswahl speichern</sp-button>
+        <sp-button id="selLoad" variant="secondary" tabindex="-1"
+          title="Lädt die Auswahl aus dem Kanal „Maskenkante Auswahl“.">Auswahl laden</sp-button>
+        <sp-action-button id="selDelete" quiet tabindex="-1"
+          title="Löscht den Kanal „Maskenkante Auswahl“."><img class="trash" src="icons/trash.svg" alt="Löschen"></sp-action-button>
+      </div>
     </div>
   </div>
 
-  <div class="row" data-param="smooth" data-unit="Px"
-       title="Begradigt und rundet die Kontur, Zacken verschwinden. Doppelklick setzt zurück.">
-    <div class="head">
-      <sp-label>Glätten</sp-label>
-      <sp-textfield></sp-textfield>
+  <div class="section" data-section="mask">
+    <div class="section-head"><img class="chev" src="icons/chevron-down.svg" alt=""><span>Kante korrigieren</span></div>
+    <div class="section-body">
+      <div class="row" data-param="smooth" data-unit="Px"
+           title="Begradigt und rundet die Kontur, Zacken verschwinden. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Glätten</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="0"></sp-slider>
+      </div>
+
+      <div class="row" data-param="feather" data-unit="Px"
+           title="Leichte Weichzeichnung der Kante. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Weichzeichnen</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="0"></sp-slider>
+      </div>
+
+      <div class="row" data-param="contrast" data-unit="%" data-step="1" data-step-big="10"
+           title="Macht weiche Kantenbereiche härter. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Kontrast</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="0"></sp-slider>
+      </div>
+
+      <div class="row" data-param="shift" data-unit="Px"
+           title="Negativ: Kante nach innen · Positiv: Kante nach außen. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Kante verschieben</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="-10" max="10" step="0.1" value="0"></sp-slider>
+      </div>
+
+      <div class="row" data-param="transition" data-unit="Px"
+           title="Wie weich die Korrektur zum Rand der Auswahl hin ausläuft (bleibt innerhalb der Auswahl). Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Übergang</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="3"></sp-slider>
+      </div>
+
+      <div class="buttons">
+        <sp-button id="cancel" variant="secondary" tabindex="-1" title="Stellt die Maske im Ausgangszustand wieder her">Verwerfen</sp-button>
+        <sp-button id="apply" variant="cta" tabindex="-1" title="Übernimmt die Korrektur in die Maske">Anwenden</sp-button>
+      </div>
     </div>
-    <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="0"></sp-slider>
   </div>
 
-  <div class="row" data-param="feather" data-unit="Px"
-       title="Leichte Weichzeichnung der Kante. Doppelklick setzt zurück.">
-    <div class="head">
-      <sp-label>Weichzeichnen</sp-label>
-      <sp-textfield></sp-textfield>
+  <div class="section" data-section="color">
+    <div class="section-head"><img class="chev" src="icons/chevron-down.svg" alt=""><span>Kantenfarbe bereinigen</span></div>
+    <div class="section-body">
+      <div class="row" data-param="colorWidth" data-unit="Px"
+           title="Wie weit die Farbkorrektur von der Kante ins Motiv hineinreicht. Haare und halbtransparente Bereiche werden immer voll erfasst. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Kantenbreite</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0.5" max="60" step="0.1" value="4"></sp-slider>
+      </div>
+      <div class="row" data-param="colorOpacity" data-unit="%" data-step="1" data-step-big="10"
+           title="Deckkraft der Ebene „Kantenfarbe“. Doppelklick setzt zurück.">
+        <div class="head">
+          <sp-label>Deckkraft</sp-label>
+          <sp-textfield></sp-textfield>
+        </div>
+        <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="60"></sp-slider>
+      </div>
+      <sp-button id="colorUpdate" variant="secondary" tabindex="-1" class="wide"
+        title="Legt die Ebene „Kantenfarbe“ an (Füllmethode Farbe, Schnittmaske) oder berechnet sie nach Maskenänderungen neu.">Kantenfarbe-Ebene erstellen</sp-button>
     </div>
-    <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="0"></sp-slider>
-  </div>
-
-  <div class="row" data-param="contrast" data-unit="%" data-step="1" data-step-big="10"
-       title="Macht weiche Kantenbereiche härter. Doppelklick setzt zurück.">
-    <div class="head">
-      <sp-label>Kontrast</sp-label>
-      <sp-textfield></sp-textfield>
-    </div>
-    <sp-slider tabindex="-1" min="0" max="100" step="0.1" value="0"></sp-slider>
-  </div>
-
-  <div class="row" data-param="shift" data-unit="Px"
-       title="Negativ: Kante nach innen · Positiv: Kante nach außen. Doppelklick setzt zurück.">
-    <div class="head">
-      <sp-label>Kante verschieben</sp-label>
-      <sp-textfield></sp-textfield>
-    </div>
-    <sp-slider tabindex="-1" min="-10" max="10" step="0.1" value="0"></sp-slider>
-  </div>
-
-  <div class="row" data-param="transition" data-unit="Px"
-       title="Wie weich die Korrektur zum Rand der Auswahl hin ausläuft (bleibt innerhalb der Auswahl). Doppelklick setzt zurück.">
-    <div class="head">
-      <sp-label>Übergang</sp-label>
-      <sp-textfield></sp-textfield>
-    </div>
-    <sp-slider tabindex="-1" min="0" max="10" step="0.1" value="3"></sp-slider>
-  </div>
-
-  <div class="buttons">
-    <sp-button id="cancel" variant="secondary" tabindex="-1" title="Stellt die Maske im Ausgangszustand wieder her">Verwerfen</sp-button>
-    <sp-button id="apply" variant="cta" tabindex="-1" title="Übernimmt die Korrektur in die Maske">Anwenden</sp-button>
   </div>
 
   <div id="status">Ebene mit Maske wählen, Bereich auswählen, Regler bewegen.</div>
+
+</div>
 
   <!-- Unsichtbarer Fokus-Empfänger: damit Photoshop Tasten (N) an das Bedienfeld weitergibt -->
   <input type="text" id="keySink" tabindex="-1" aria-hidden="true">

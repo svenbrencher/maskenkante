@@ -36,7 +36,26 @@ Statt mit dem Lasso kannst du die Auswahl auch automatisch erstellen lassen:
    - Solange die erkannte Auswahl aktiv ist, wird sie bei jeder Änderung der Toleranz neu berechnet, auch während einer laufenden Korrektur.
 4. Bei Bedarf mit dem Lasso nachbessern: mit Umschalt ergänzen, mit Alt abziehen. Danach die Regler wie gewohnt benutzen.
 
+**Auswahl speichern** legt die aktuelle Auswahl als Kanal „Maskenkante Auswahl“ ab (ein vorhandener Kanal dieses Namens wird ersetzt). **Auswahl laden** holt sie später zurück, zum Beispiel nach dem Nachbessern mit dem Lasso oder für einen zweiten Durchgang. Der Papierkorb daneben löscht den Kanal wieder (rückgängig machen geht über das Protokoll).
+
 Die Erkennung arbeitet bei großen Bildern auf einer verkleinerten Kopie der Maske (höchstens 1600 Pixel Kantenlänge) und ist deshalb schnell.
+
+### Kantenfarbe bereinigen
+
+Gegen Hintergrundfarbe, die an Kanten und in Haaren durchschimmert. Das funktioniert wie das Malen von Hand mit einem Pinsel im Modus „Farbe“ und reduziertem Fluss, nur automatisch:
+
+1. Ebene mit Maske aktivieren und **Kantenfarbe-Ebene erstellen** klicken. Das geht auch, indem du einfach einen der beiden Regler bewegst.
+2. Über der Ebene entsteht eine neue Ebene **„Kantenfarbe – …“** in der Füllmethode **Farbe**, als Schnittmaske und mit der Ebene **verbunden** (beim Verschieben bewegen sich beide mit). Sie enthält die Farben aus dem sicheren Inneren des Motivs, nach außen bis in die Kante fortgesetzt. Weil nur Farbton und Sättigung wirken, bleiben Helligkeit und Zeichnung der Kante erhalten.
+3. Die beiden Regler:
+   - **Kantenbreite** legt fest, wie weit die Korrektur von der Kante ins Motiv hineinreicht. Haare und halbtransparente Bereiche werden immer voll erfasst.
+   - **Deckkraft** ist die Deckkraft der Ebene.
+4. Hast du danach die Maske verändert, klickst du **Kantenfarbe aktualisieren**. Dann wird die Ebene an die neue Kante angepasst.
+
+Die Ebene bleibt eine ganz normale Ebene. Du kannst sie ausblenden, mit einer Maske versehen, mit dem Pinsel nachbearbeiten oder löschen. Das Plugin funktioniert nur in RGB-Dokumenten. Smartobjekte bitte vorher rastern.
+
+### Aufklappbare Bereiche
+
+Das Bedienfeld ist in drei Bereiche gegliedert: **Harte Kanten auswählen**, **Kante korrigieren** und **Kantenfarbe bereinigen**. Ein Klick auf die Überschrift klappt einen Bereich auf oder zu. Der Zustand bleibt gespeichert.
 
 ### Bedienung der Regler
 

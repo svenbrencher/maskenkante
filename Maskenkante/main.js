@@ -46,7 +46,8 @@ function updateViewButton() {
 
 function explain(err) {
   if (err instanceof UserError) return err.message;
-  const msg = (err && err.message) || String(err);
+  // Photoshop reicht Fehler aus executeAsModal teils als "Error: …" weiter
+  const msg = String((err && err.message) || err).replace(/^(\s*(Uncaught\s+)?(User)?Error:\s*)+/i, "").trim();
   if (/modal/i.test(msg)) {
     return "Photoshop ist gerade beschäftigt (z. B. offener Dialog oder aktives Werkzeug). Bitte kurz warten und erneut versuchen.";
   }
@@ -131,7 +132,10 @@ function initControls() {
     };
     controls[name] = c;
     // Toleranz der Kantenerkennung hat eine eigene Reaktion
-    const onChange = name === "tolerance" ? toleranceChanged : valuesChanged;
+    const onChange =
+      name === "tolerance" ? toleranceChanged
+      : name === "colorWidth" || name === "colorOpacity" ? (q) => colorChanged(name, q)
+      : valuesChanged;
     field.value = formatValue(name, c.def);
 
     // Ziehen: Entwurf, Loslassen: volle Qualität
@@ -172,6 +176,33 @@ function initControls() {
     };
     slider.addEventListener("dblclick", reset);
     row.querySelector("sp-label").addEventListener("dblclick", reset);
+  }
+}
+
+// Aufklappbare Bereiche, Zustand wird gespeichert
+const SECTIONS_KEY = "maskenkante.sections";
+
+function initSections() {
+  let state = {};
+  try {
+    state = JSON.parse(localStorage.getItem(SECTIONS_KEY) || "{}") || {};
+  } catch (e) { /* egal */ }
+  for (const sec of document.querySelectorAll(".section")) {
+    const id = sec.getAttribute("data-section");
+    const head = sec.querySelector(".section-head");
+    const body = sec.querySelector(".section-body");
+    const chev = sec.querySelector(".chev");
+    const apply = (open) => {
+      body.style.display = open ? "block" : "none";
+      chev.src = open ? "icons/chevron-down.svg" : "icons/chevron-right.svg";
+    };
+    apply(state[id] !== false);
+    head.addEventListener("click", () => {
+      const open = body.style.display === "none";
+      apply(open);
+      state[id] = open;
+      localStorage.setItem(SECTIONS_KEY, JSON.stringify(state));
+    });
   }
 }
 
@@ -426,6 +457,7 @@ async function renderPreview(v, quality) {
     await writeMask(session, out);
     await ctx.hostControl.resumeHistory(hid, true);
     detectCache = null; // Maske hat sich geändert
+    if (colorState && colorState.baseLayerId === session.layerId) colorState.cache = null;
     session.lastPreviewStateId = doc.activeHistoryState.id;
   }, { commandName: "Maskenkorrektur" });
 }
@@ -573,8 +605,8 @@ async function redetect() {
   if (hadSession && lastDetectSelKey) requestRender("full");
 }
 
-async function readMaskForAnalysis(doc, layerId, docW, docH) {
-  const k = Math.max(1, Math.max(docW, docH) / DETECT_MAX_SIDE);
+async function readMaskForAnalysis(doc, layerId, docW, docH, maxSide) {
+  const k = Math.max(1, Math.max(docW, docH) / (maxSide || DETECT_MAX_SIDE));
   const full = { left: 0, top: 0, right: docW, bottom: docH };
   const opts = { documentID: doc.id, layerID: layerId, kind: "user", sourceBounds: full };
   if (k > 1) {
@@ -591,21 +623,11 @@ async function readMaskForAnalysis(doc, layerId, docW, docH) {
     res.imageData.dispose();
   }
   const maxVal = size === 16 ? 32768 : size === 32 ? 1 : 255;
-  let data = MaskMath.toFloat(raw, maxVal);
-  // Liefert Photoshop nur einen Teil der Maske, auf Dokumentgröße ergänzen
-  const sb = res.sourceBounds;
-  if (sb && (sb.left !== 0 || sb.top !== 0 || sb.right !== docW || sb.bottom !== docH)) {
-    const sx = (sb.right - sb.left) / w, sy = (sb.bottom - sb.top) / h;
-    const tw = Math.round(docW / sx), th = Math.round(docH / sy);
-    const got = {
-      left: Math.round(sb.left / sx), top: Math.round(sb.top / sy),
-      right: Math.round(sb.left / sx) + w, bottom: Math.round(sb.top / sy) + h,
-    };
-    data = placeInRect(data, got, { left: 0, top: 0, right: tw, bottom: th });
-    w = tw;
-    h = th;
-  }
-  return { docId: doc.id, layerId, data, w, h, sx: docW / w, sy: docH / h };
+  // Photoshop liefert evtl. eine andere Größe als angefragt: auf festes Raster umrechnen
+  const gw = Math.max(1, Math.round(docW / k)), gh = Math.max(1, Math.round(docH / k));
+  const data = MaskMath.resampleToGrid([MaskMath.toFloat(raw, maxVal)], w, h, res.sourceBounds, docW, docH, gw, gh, null)[0];
+  console.log("[Maskenkante] Maske gelesen: " + w + "×" + h + " Bereich " + JSON.stringify(res.sourceBounds) + " -> Raster " + gw + "×" + gh);
+  return { docId: doc.id, layerId, data, w: gw, h: gh, sx: docW / gw, sy: docH / gh };
 }
 
 async function runDetection(isRedo) {
@@ -674,6 +696,420 @@ async function runDetection(isRedo) {
   } catch (err) {
     setStatus(explain(err), "error");
   }
+}
+
+// ================================================================ Auswahl speichern / laden
+
+const SEL_CHANNEL = "Maskenkante Auswahl";
+
+async function channelExists(name) {
+  try {
+    await bp({ _obj: "get", _target: [{ _ref: "channel", _name: name }] });
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function saveSelection() {
+  try {
+    let replaced = false;
+    await core.executeAsModal(async (ctx) => {
+      const doc = app.activeDocument;
+      if (!doc) throw new UserError("Kein Dokument geöffnet.");
+      if (!(await getSelectionInfo())) throw new UserError("Es gibt keine Auswahl zum Speichern.");
+      const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Auswahl speichern" });
+      try {
+        if (await channelExists(SEL_CHANNEL)) {
+          await bp({ _obj: "delete", _target: [{ _ref: "channel", _name: SEL_CHANNEL }] });
+          replaced = true;
+        }
+        await bp({
+          _obj: "duplicate",
+          _target: [{ _ref: "channel", _property: "selection" }],
+          name: SEL_CHANNEL,
+        });
+      } finally {
+        await ctx.hostControl.resumeHistory(hid, true);
+      }
+    }, { commandName: "Auswahl speichern" });
+    setStatus("Auswahl als Kanal „" + SEL_CHANNEL + "“ gespeichert" + (replaced ? " (vorherige ersetzt)." : "."), "active");
+  } catch (err) {
+    setStatus(explain(err), "error");
+  }
+}
+
+async function loadSelection() {
+  try {
+    await core.executeAsModal(async () => {
+      const doc = app.activeDocument;
+      if (!doc) throw new UserError("Kein Dokument geöffnet.");
+      if (!(await channelExists(SEL_CHANNEL))) {
+        throw new UserError("Kein Kanal „" + SEL_CHANNEL + "“ vorhanden. Erst „Auswahl speichern“.");
+      }
+      await bp({
+        _obj: "set",
+        _target: [{ _ref: "channel", _property: "selection" }],
+        to: { _ref: "channel", _name: SEL_CHANNEL },
+      });
+    }, { commandName: "Auswahl laden" });
+    setStatus("Auswahl geladen. Jetzt die Regler bewegen.", "active");
+  } catch (err) {
+    setStatus(explain(err), "error");
+  }
+}
+
+async function deleteSelectionChannel() {
+  try {
+    await core.executeAsModal(async () => {
+      const doc = app.activeDocument;
+      if (!doc) throw new UserError("Kein Dokument geöffnet.");
+      if (!(await channelExists(SEL_CHANNEL))) {
+        throw new UserError("Kein Kanal „" + SEL_CHANNEL + "“ vorhanden.");
+      }
+      await bp({ _obj: "delete", _target: [{ _ref: "channel", _name: SEL_CHANNEL }] });
+    }, { commandName: "Auswahl-Kanal löschen" });
+    setStatus("Kanal „" + SEL_CHANNEL + "“ gelöscht.", "active");
+  } catch (err) {
+    setStatus(explain(err), "error");
+  }
+}
+
+// ================================================================ Kantenfarbe bereinigen
+/*
+ * Wie der Pinsel im Modus "Farbe" von Hand: Über der Ebene liegt eine eigene
+ * Ebene "Kantenfarbe" (Füllmethode Farbe, Schnittmaske). Sie enthält die Farben
+ * aus dem sicheren Inneren des Motivs, nach außen fortgesetzt, und ist nur in der
+ * Kantenzone deckend (Breite). Die Deckkraft ist die Ebenendeckkraft.
+ * Helligkeit und Zeichnung der Kante bleiben dadurch erhalten.
+ */
+const COLOR_ANALYSIS_MAX = 2500; // Analyse auf höchstens dieser Kantenlänge
+const COLOR_INSET = 2;           // Abstand der Farbquelle von der Kante (Original-Pixel)
+const COLOR_KEY = "maskenkante.color";
+
+let colorState = null;
+let colorPending = null; // null | { force }
+let colorLoop = null;
+let colorIdleTimer = null;
+
+function colorValues() {
+  return {
+    width: round1(Number(controls.colorWidth.slider.value) || 0),
+    opacity: round1(Number(controls.colorOpacity.slider.value) || 0),
+  };
+}
+
+function colorChanged(name, quality) {
+  const v = colorValues();
+  localStorage.setItem(COLOR_KEY, JSON.stringify(v));
+  if (name === "colorOpacity") {
+    requestColor(false); // Deckkraft ist billig, auch beim Ziehen
+    return;
+  }
+  if (colorIdleTimer) {
+    clearTimeout(colorIdleTimer);
+    colorIdleTimer = null;
+  }
+  if (quality === "draft") {
+    colorIdleTimer = setTimeout(() => {
+      colorIdleTimer = null;
+      requestColor(false);
+    }, IDLE_MS);
+  } else {
+    requestColor(false);
+  }
+}
+
+function requestColor(force) {
+  colorPending = { force: !!(force || (colorPending && colorPending.force)) };
+  if (!colorLoop) colorLoop = runColorLoop();
+}
+
+async function runColorLoop() {
+  try {
+    while (colorPending) {
+      const job = colorPending;
+      colorPending = null;
+      await waitForRender();
+      try {
+        const msg = await renderColor(job.force);
+        if (msg) setStatus(msg, "active");
+      } catch (err) {
+        setStatus(explain(err), "error");
+        colorPending = null;
+      }
+    }
+  } finally {
+    colorLoop = null;
+    updateColorButton();
+  }
+}
+
+function updateColorButton() {
+  $("colorUpdate").textContent = colorState ? "Kantenfarbe aktualisieren" : "Kantenfarbe-Ebene erstellen";
+}
+
+async function getLayerById(id) {
+  return bp({ _obj: "get", _target: [{ _ref: "layer", _id: id }] });
+}
+
+async function layerExists(id) {
+  try {
+    const r = await batchPlay([{ _obj: "get", _target: [{ _ref: "layer", _id: id }] }], {});
+    return !!(r && r[0] && r[0]._obj !== "error" && r[0].layerID === id);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Gibt ein Bild (Ergebnis von getPixels) als Float-Kanäle im Analyseraster zurück.
+// Umrechnung immer über Dokumentkoordinaten, damit Bild und Maske exakt übereinanderliegen.
+function pixelsToGrid(raw, comps, maxVal, iw, ih, sb, grid, docW, docH) {
+  const n = iw * ih;
+  const chans = [];
+  for (let c = 0; c < comps; c++) {
+    const a = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = raw[i * comps + c] / maxVal;
+    chans.push(a);
+  }
+  return MaskMath.resampleToGrid(chans, iw, ih, sb, docW, docH, grid.w, grid.h, 0);
+}
+
+async function readColorAnalysis(doc, layerId, docW, docH) {
+  const m = await readMaskForAnalysis(doc, layerId, docW, docH, COLOR_ANALYSIS_MAX);
+  const grid = { w: m.w, h: m.h, sx: m.sx, sy: m.sy };
+  const opts = {
+    documentID: doc.id,
+    layerID: layerId,
+    sourceBounds: { left: 0, top: 0, right: docW, bottom: docH },
+    colorSpace: "RGB",
+  };
+  if (m.w !== docW || m.h !== docH) opts.targetSize = { width: m.w, height: m.h };
+  let res;
+  try {
+    res = await imaging.getPixels(opts);
+  } catch (e) {
+    throw new UserError("Die Bildpixel der Ebene konnten nicht gelesen werden (" + ((e && e.message) || e) + "). Bei Smartobjekten bitte vorher rastern.");
+  }
+  let raw, comps, size, iw, ih;
+  try {
+    raw = await res.imageData.getData({ chunky: true });
+    comps = res.imageData.components;
+    size = res.imageData.componentSize;
+    iw = res.imageData.width;
+    ih = res.imageData.height;
+  } finally {
+    res.imageData.dispose();
+  }
+  if (size === 32) throw new UserError("32-Bit-Dokumente werden nicht unterstützt.");
+  const maxVal = size === 16 ? 32768 : 255;
+  console.log("[Maskenkante] Pixel gelesen: " + iw + "×" + ih + "×" + comps + " Bereich " + JSON.stringify(res.sourceBounds) + " -> Raster " + grid.w + "×" + grid.h);
+  const ch = pixelsToGrid(raw, comps, maxVal, iw, ih, res.sourceBounds, grid, docW, docH);
+  return {
+    docW, docH,
+    w: grid.w, h: grid.h, sx: grid.sx, sy: grid.sy,
+    M: m.data,
+    rgb: [ch[0], ch[1], ch[2]],
+    A: comps >= 4 ? ch[3] : null,
+    maxVal,
+    wt: null,
+  };
+}
+
+function computeColorLayer(c, width) {
+  const wpx = Math.max(0.5, width) / c.sx;
+  if (!c.wt) c.wt = MaskMath.colorSourceWeights(c.M, c.A, c.w, c.h, Math.max(1, COLOR_INSET / c.sx));
+  const sig = [Math.max(0.8, wpx * 0.5), Math.max(2, wpx * 1.5), Math.max(6, wpx * 4), Math.max(18, wpx * 12)];
+  const col = MaskMath.extrapolateColors(c.rgb, c.wt, c.w, c.h, sig);
+  const band = MaskMath.colorBand(c.M, c.w, c.h, wpx);
+  const rect = MaskMath.boundsAbove(band, c.w, c.h, c.sx, c.sy, 1 / 255, 2, c.docW, c.docH);
+  if (!rect) return null;
+  return { rect, buffer: MaskMath.upsampleRGBA(col, band, c.w, c.h, c.sx, c.sy, rect, c.maxVal) };
+}
+
+async function writeColorPixels(doc, layerId, result) {
+  const { rect, buffer } = result;
+  const opts = {
+    width: rect.right - rect.left,
+    height: rect.bottom - rect.top,
+    components: 4,
+    chunky: true,
+    colorSpace: "RGB",
+  };
+  let imageData = null;
+  const profiles = [undefined, doc.colorProfileName, "sRGB IEC61966-2.1"];
+  let lastErr;
+  for (const prof of profiles) {
+    try {
+      imageData = await imaging.createImageDataFromBuffer(buffer, prof ? Object.assign({ colorProfile: prof }, opts) : opts);
+      break;
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  if (!imageData) throw lastErr;
+  try {
+    await imaging.putPixels({
+      documentID: doc.id,
+      layerID: layerId,
+      imageData,
+      replace: true,
+      targetBounds: { left: rect.left, top: rect.top },
+      commandName: "Kantenfarbe",
+    });
+  } finally {
+    imageData.dispose();
+  }
+}
+
+async function setLayerOpacity(id, percent) {
+  await bp({
+    _obj: "set",
+    _target: [{ _ref: "layer", _id: id }],
+    to: { _obj: "layer", opacity: { _unit: "percentUnit", _value: percent } },
+  });
+}
+
+// Neue Ebene über der Basisebene: Füllmethode Farbe, Schnittmaske
+async function createColorLayer(baseId, opacity, baseName) {
+  await bp({ _obj: "select", _target: [{ _ref: "layer", _id: baseId }], makeVisible: false });
+  await bp({
+    _obj: "make",
+    _target: [{ _ref: "layer" }],
+    using: {
+      _obj: "layer",
+      name: "Kantenfarbe – " + baseName,
+      mode: { _enum: "blendMode", _value: "color" },
+      opacity: { _unit: "percentUnit", _value: opacity },
+      group: true,
+    },
+  });
+  const created = await getActiveLayer();
+  await linkLayers(baseId, created.layerID);
+  await bp({ _obj: "select", _target: [{ _ref: "layer", _id: baseId }], makeVisible: false });
+  return created.layerID;
+}
+
+// Ebenen verbinden, damit sie beim Verschieben zusammenbleiben
+async function linkLayers(baseId, otherId) {
+  try {
+    await bp({ _obj: "select", _target: [{ _ref: "layer", _id: baseId }], makeVisible: false });
+    await bp({
+      _obj: "select",
+      _target: [{ _ref: "layer", _id: otherId }],
+      selectionModifier: { _enum: "selectionModifierType", _value: "addToSelection" },
+      makeVisible: false,
+    });
+    await bp({ _obj: "linkSelectedLayers", _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }] });
+  } catch (e) {
+    // Rückfalloption über das DOM
+    try {
+      const doc = app.activeDocument;
+      const find = (layers, id) => {
+        for (const l of layers) {
+          if (l.id === id) return l;
+          if (l.layers) { const r = find(l.layers, id); if (r) return r; }
+        }
+        return null;
+      };
+      const a = find(doc.layers, baseId), b = find(doc.layers, otherId);
+      if (a && b) a.link(b);
+    } catch (e2) {
+      console.warn("[Maskenkante] Ebenen verbinden fehlgeschlagen:", e, e2);
+    }
+  }
+}
+
+async function renderColor(force) {
+  let message = null;
+  await core.executeAsModal(async (ctx) => {
+    const doc = app.activeDocument;
+    if (!doc) throw new UserError("Kein Dokument geöffnet.");
+    if (!/rgb/i.test(String(doc.mode || "RGB"))) throw new UserError("Kantenfarbe bereinigen geht nur in RGB-Dokumenten.");
+    const docW = Math.round(Number(doc.width));
+    const docH = Math.round(Number(doc.height));
+
+    // Basisebene bestimmen (auch wenn gerade die Kantenfarbe-Ebene aktiv ist)
+    const active = await getActiveLayer();
+    let base = active;
+    if (colorState && colorState.docId === doc.id && active.layerID === colorState.colorLayerId) {
+      base = await getLayerById(colorState.baseLayerId);
+    }
+    if (!base.hasUserMask) throw new UserError("Die aktive Ebene „" + base.name + "“ hat keine Ebenenmaske.");
+
+    if (colorState && (colorState.docId !== doc.id || colorState.baseLayerId !== base.layerID ||
+        !(await layerExists(colorState.colorLayerId)))) {
+      colorState = null;
+    }
+
+    const v = colorValues();
+
+    // Erstes Mal: Ebene anlegen
+    if (!colorState) {
+      const cache = await readColorAnalysis(doc, base.layerID, docW, docH);
+      const result = computeColorLayer(cache, v.width);
+      if (!result) throw new UserError("Keine Maskenkante gefunden.");
+      const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Kantenfarbe erstellen" });
+      const id = await createColorLayer(base.layerID, v.opacity, base.name);
+      await writeColorPixels(doc, id, result);
+      await ctx.hostControl.resumeHistory(hid, true);
+      colorState = {
+        docId: doc.id, baseLayerId: base.layerID, colorLayerId: id, cache,
+        baseStateId: doc.activeHistoryState.id, lastStateId: null,
+        widthAtBase: v.width, opacityAtBase: v.opacity,
+      };
+      message = "Ebene „Kantenfarbe“ angelegt (Füllmethode Farbe, Schnittmaske, mit der Ebene verbunden). Breite und Deckkraft lassen sich weiter anpassen.";
+      return;
+    }
+
+    const cs = colorState;
+    if (force || !cs.cache) cs.cache = await readColorAnalysis(doc, base.layerID, docW, docH);
+
+    if (force) {
+      const result = computeColorLayer(cs.cache, v.width);
+      if (!result) throw new UserError("Keine Maskenkante gefunden.");
+      const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Kantenfarbe aktualisieren" });
+      await writeColorPixels(doc, cs.colorLayerId, result);
+      await setLayerOpacity(cs.colorLayerId, v.opacity);
+      await ctx.hostControl.resumeHistory(hid, true);
+      cs.baseStateId = doc.activeHistoryState.id;
+      cs.lastStateId = null;
+      cs.widthAtBase = v.width;
+      cs.opacityAtBase = v.opacity;
+      message = "Kantenfarbe an die aktuelle Maske angepasst.";
+      return;
+    }
+
+    // Protokoll schlank halten: letzte Anpassung zurücknehmen
+    const cur = doc.activeHistoryState;
+    let atBase = cur && cur.id === cs.baseStateId;
+    if (!atBase && cs.lastStateId && cur && cur.id === cs.lastStateId) {
+      const b = findHistoryState(doc, cs.baseStateId);
+      if (b) {
+        doc.activeHistoryState = b;
+        atBase = true;
+      }
+    }
+    if (!atBase) {
+      // Zwischendurch wurde etwas anderes gemacht: aktueller Zustand wird neue Basis
+      cs.baseStateId = cur.id;
+      cs.widthAtBase = NaN;
+      cs.opacityAtBase = NaN;
+    }
+    const needPixels = v.width !== cs.widthAtBase;
+    const needOpacity = v.opacity !== cs.opacityAtBase;
+    if (!needPixels && !needOpacity) {
+      cs.lastStateId = null;
+      return;
+    }
+    const result = needPixels ? computeColorLayer(cs.cache, v.width) : null;
+    const hid = await ctx.hostControl.suspendHistory({ documentID: doc.id, name: "Kantenfarbe anpassen" });
+    if (result) await writeColorPixels(doc, cs.colorLayerId, result);
+    if (needOpacity) await setLayerOpacity(cs.colorLayerId, v.opacity);
+    await ctx.hostControl.resumeHistory(hid, true);
+    cs.lastStateId = doc.activeHistoryState.id;
+  }, { commandName: "Kantenfarbe" });
+  return message;
 }
 
 // ================================================================ Vorgaben
@@ -836,10 +1272,25 @@ function initPresets() {
 initControls();
 initPresets();
 {
+  try {
+    const savedColor = JSON.parse(localStorage.getItem(COLOR_KEY) || "null");
+    if (savedColor) {
+      setControl("colorWidth", savedColor.width);
+      setControl("colorOpacity", savedColor.opacity);
+    }
+  } catch (e) { /* egal */ }
+}
+$("colorUpdate").addEventListener("click", () => requestColor(!!colorState));
+updateColorButton();
+initSections();
+{
   const savedTol = localStorage.getItem(TOL_KEY);
   if (savedTol !== null) setControl("tolerance", Number(savedTol));
 }
 $("detect").addEventListener("click", () => runDetection(false));
+$("selSave").addEventListener("click", saveSelection);
+$("selLoad").addEventListener("click", loadSelection);
+$("selDelete").addEventListener("click", deleteSelectionChannel);
 $("highQuality").checked = highQuality;
 $("highQuality").addEventListener("change", () => {
   highQuality = !!$("highQuality").checked;

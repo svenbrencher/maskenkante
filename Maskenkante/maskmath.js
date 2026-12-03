@@ -311,6 +311,147 @@ var MaskMath = (function () {
     return gaussianBlur(out, w, h, 1);
   }
 
+  // ---------------------------------------------------------- Kantenfarbe bereinigen
+
+  function minFilter(src, w, h, r) {
+    const inv = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i++) inv[i] = 1 - src[i];
+    const m = maxFilter(inv, w, h, r);
+    for (let i = 0; i < m.length; i++) m[i] = 1 - m[i];
+    return m;
+  }
+
+  /*
+   * Gewichte der "sicheren" Farben: Pixel, die voll in der Maske liegen
+   * (und deckend sind), mit etwas Abstand zur Kante, weil auch voll maskierte
+   * Pixel direkt an der Kante oft noch Hintergrundfarbe enthalten.
+   * M: Maske 0..1, A: Ebenen-Deckkraft 0..1 oder null, inset in Pixeln.
+   */
+  function colorSourceWeights(M, A, w, h, inset) {
+    const n = M.length;
+    const wt = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      wt[i] = smoothstep(0.94, 0.995, M[i]) * (A ? smoothstep(0.94, 0.995, A[i]) : 1);
+    }
+    return inset > 0 ? minFilter(wt, w, h, Math.max(1, Math.round(inset))) : wt;
+  }
+
+  /*
+   * Setzt die Farben aus den sicheren Bereichen nach außen fort
+   * (normierte Faltung auf mehreren Skalen, grob -> fein).
+   * channels: [R, G, B] Float32 0..1. Liefert [R, G, B].
+   */
+  function extrapolateColors(channels, wt, w, h, sigmas) {
+    const n = wt.length;
+    const out = channels.map(() => new Float32Array(n));
+    const weighted = channels.map((c) => {
+      const a = new Float32Array(n);
+      for (let i = 0; i < n; i++) a[i] = c[i] * wt[i];
+      return a;
+    });
+    for (let s = sigmas.length - 1; s >= 0; s--) {
+      const sig = sigmas[s];
+      const den = gaussianBlur(wt, w, h, sig);
+      const nums = weighted.map((a) => gaussianBlur(a, w, h, sig));
+      const coarsest = s === sigmas.length - 1;
+      for (let i = 0; i < n; i++) {
+        const d = den[i];
+        if (d <= 1e-6) continue;
+        const t = coarsest ? 1 : clamp01(d / 0.15);
+        if (t === 0) continue;
+        for (let c = 0; c < out.length; c++) {
+          const v = nums[c][i] / d;
+          out[c][i] += (v - out[c][i]) * t;
+        }
+      }
+    }
+    return out;
+  }
+
+  /*
+   * Deckkraft der Farbkorrektur: 1 an der Kante und in allen halbtransparenten
+   * Bereichen (Haare), läuft über "width" Pixel ins Innere aus, 0 im Hintergrund.
+   */
+  function colorBand(M, w, h, width) {
+    const wd = Math.max(0.5, width);
+    const sig = Math.max(0.6, wd / 2);
+    const b = gaussianBlur(M, w, h, sig);
+    const out = new Float32Array(M.length);
+    for (let i = 0; i < M.length; i++) {
+      if (M[i] <= 0.001) continue;
+      const depth = sig * probit(b[i]); // > 0 innen
+      out[i] = depth <= 0 ? 1 : 1 - smoothstep(0, wd, depth);
+    }
+    return maxFilter(out, w, h, 1);
+  }
+
+  /*
+   * Rechnet von Photoshop gelieferte Kanäle (Größe iw×ih, deckt den Dokumentbereich sb ab)
+   * bilinear auf ein Raster gw×gh um, das das ganze Dokument docW×docH abdeckt.
+   * Photoshop liefert bei verkleinerten Abfragen oft eine andere Größe als angefragt
+   * (nächste Stufe der Bildpyramide), daher immer über Dokumentkoordinaten gehen.
+   * fill: Wert außerhalb von sb, oder null = Randwert fortsetzen.
+   */
+  function resampleToGrid(chans, iw, ih, sb, docW, docH, gw, gh, fill) {
+    const b = sb || { left: 0, top: 0, right: docW, bottom: docH };
+    const kx = iw / (b.right - b.left), ky = ih / (b.bottom - b.top); // Bildpixel je Dokumentpixel
+    const gsx = docW / gw, gsy = docH / gh;                            // Dokumentpixel je Rasterpixel
+    if (iw === gw && ih === gh && b.left === 0 && b.top === 0 && b.right === docW && b.bottom === docH) {
+      return chans;
+    }
+    return chans.map((src) => {
+      const out = new Float32Array(gw * gh);
+      for (let gy = 0; gy < gh; gy++) {
+        const Y = (gy + 0.5) * gsy;
+        let fy = (Y - b.top) * ky - 0.5;
+        const outY = Y < b.top || Y >= b.bottom;
+        fy = fy < 0 ? 0 : fy > ih - 1 ? ih - 1 : fy;
+        const y0 = fy | 0, y1 = Math.min(ih - 1, y0 + 1), ty = fy - y0;
+        for (let gx = 0; gx < gw; gx++) {
+          const X = (gx + 0.5) * gsx;
+          if (fill !== null && (outY || X < b.left || X >= b.right)) {
+            out[gy * gw + gx] = fill;
+            continue;
+          }
+          let fx = (X - b.left) * kx - 0.5;
+          fx = fx < 0 ? 0 : fx > iw - 1 ? iw - 1 : fx;
+          const x0 = fx | 0, x1 = Math.min(iw - 1, x0 + 1), tx = fx - x0;
+          const a = src[y0 * iw + x0] + (src[y0 * iw + x1] - src[y0 * iw + x0]) * tx;
+          const c = src[y1 * iw + x0] + (src[y1 * iw + x1] - src[y1 * iw + x0]) * tx;
+          out[gy * gw + gx] = a + (c - a) * ty;
+        }
+      }
+      return out;
+    });
+  }
+
+  // Bilinear auf Originalgröße (Bereich rect) skalieren, RGBA verschachtelt
+  function upsampleRGBA(chs, alpha, w, h, sx, sy, rect, maxVal) {
+    const rw = rect.right - rect.left;
+    const rh = rect.bottom - rect.top;
+    const out = maxVal > 255 ? new Uint16Array(rw * rh * 4) : new Uint8Array(rw * rh * 4);
+    const src = [chs[0], chs[1], chs[2], alpha];
+    for (let j = 0; j < rh; j++) {
+      let fy = (rect.top + j + 0.5) / sy - 0.5;
+      fy = fy < 0 ? 0 : fy > h - 1 ? h - 1 : fy;
+      const y0 = fy | 0, y1 = Math.min(h - 1, y0 + 1), ty = fy - y0;
+      for (let i = 0; i < rw; i++) {
+        let fx = (rect.left + i + 0.5) / sx - 0.5;
+        fx = fx < 0 ? 0 : fx > w - 1 ? w - 1 : fx;
+        const x0 = fx | 0, x1 = Math.min(w - 1, x0 + 1), tx = fx - x0;
+        const i00 = y0 * w + x0, i01 = y0 * w + x1, i10 = y1 * w + x0, i11 = y1 * w + x1;
+        const o = (j * rw + i) * 4;
+        for (let c = 0; c < 4; c++) {
+          const s = src[c];
+          const a = s[i00] + (s[i01] - s[i00]) * tx;
+          const b = s[i10] + (s[i11] - s[i10]) * tx;
+          out[o + c] = Math.round(clamp01(a + (b - a) * ty) * maxVal);
+        }
+      }
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------- Skalierung (Entwurf)
 
   function downsample(src, w, h, s) {
@@ -419,6 +560,11 @@ var MaskMath = (function () {
     transitionWeight,
     blend,
     detectHardEdges,
+    colorSourceWeights,
+    extrapolateColors,
+    colorBand,
+    upsampleRGBA,
+    resampleToGrid,
     boundsAbove,
     upsampleRegionToUint8,
     downsample,
