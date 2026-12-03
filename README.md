@@ -31,7 +31,8 @@ Die ausführliche Anleitung steht in [Maskenkante/README.md](Maskenkante/README.
 | `tests/` | Node-Tests der Rechenlogik, z. B. `node tests/maskmath-test.js` |
 
 ## Lizenz
-Erstellt mit Claude Code
+Erstellt mit Claude Code, 
 [MIT](LICENSE) © Sven Brencher
 
-<img width="374" height="766" alt="Maskenkante" src="https://github.com/user-attachments/assets/99730954-1579-4e4f-9d28-9d6f6ce3e7ad" />
+## Screenshot, Version 1.5.8
+<img width="374" height="1229" alt="Maskenkante" src="https://github.com/user-attachments/assets/44b7071c-1880-4703-ab14-51bbca8e080b" />
