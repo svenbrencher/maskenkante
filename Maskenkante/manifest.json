@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "maskenkante.panel",
   "name": "Maskenkante",
-  "version": "1.5.8",
+  "version": "1.5.9",
   "main": "index.html",
   "host": {
     "app": "PS",
@@ -11,6 +11,25 @@
       "apiVersion": 2
     }
   },
+  "icons": [
+    {
+      "width": 48,
+      "height": 48,
+      "path": "icons/plugin.png",
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium",
+        "lightest",
+        "light",
+        "all"
+      ]
+    }
+  ],
   "entrypoints": [
     {
       "type": "panel",
@@ -33,7 +52,24 @@
       "preferredFloatingSize": {
         "width": 260,
         "height": 680
-      }
+      },
+      "icons": [
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/panel.png",
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "all"
+          ],
+          "species": [
+            "chrome"
+          ]
+        }
+      ]
     }
   ],
   "requiredPermissions": {}
