@@ -2,6 +2,11 @@
 
 Ein Photoshop-Bedienfeld (UXP-Plugin), das Ebenenmasken **gezielt innerhalb einer Auswahl** verfeinert. Harte Kanten wie Haut oder Kleidung werden sauber, Haardetails bleiben erhalten.
 
+## Wofür ist das Bedienfeld Maskenkante gedacht und wie ist es entstanden
+Ich nutze den Arbeitsbereich zum **Auswählen und Maskieren** täglich, aber es gibt ein Problem: Die Motivauswahl oder das Objektauswahlwerkzeug maskiert Haare oder Fell bereits sehr gut. Allerdings ist es oft notwendig Harte Kantenbereiche, wie Haut oder Kleidung zu glätten. Auswählen und Maskieren glättet dabei die Haardetails gleich mit, sodass ich in einem zweiten Durchgang die Maskierung der Haardetails wiederherstellen muss. Das Bedienfeld Maskenkante erlaubt es mir die Glättung auf vorher ausgewählte Bereiche anzuwenden, sodass die Haardetails erhalten bleiben. 
+
+Beim Bedienfeld Maskenkante handelt es sich um mein erstes Vibecoding-Projekt, das ich ohne KI (in diesem Fall Claude Code) niemals umgesetzt hätte. Dieser Hinweis dient gleichzeitig als Warnung: Ich habe das Bedienfeld am Mac in Photoshop 2027 getestet und es macht genau das, was ich mir gewünscht habe. Den Code habe ich nie angeschaut! Jede Verwendung, Änderung oder Weitergabe geschieht auf eigenes Risiko. Ich übernehme keine Gewährleistung.
+
 ## Funktionen
 
 - **Harte Kanten auswählen:** Erkennt automatisch die Maskenkanten, die hart sein sollten, und lässt Haare aus. Auswahl als Kanal speichern, laden und löschen.
@@ -40,7 +45,7 @@ Die ausführliche Anleitung steht in [Maskenkante/README.md](Maskenkante/README.
 | `tests/` | Node-Tests der Rechenlogik, z. B. `node tests/maskmath-test.js` |
 
 ## Lizenz
-Erstellt mit Claude Code, 
+Erstellt mit Claude Code. 
 [MIT](LICENSE) © Sven Brencher
 
 ## Screenshot, Version 1.5.8
