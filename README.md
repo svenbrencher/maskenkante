@@ -26,7 +26,7 @@ Adobe Photoshop 2023 (24.0) oder neuer, entwickelt und getestet mit Photoshop 28
 
 Deinstallieren lässt es sich in der Creative-Cloud-App unter **Stock & Marketplace → Plug-ins**.
 
-**Fehlercode -2 beim Doppelklick (Mac)?** Die Creative Cloud darf die Datei dann nicht lesen, weil macOS die Ordner „Downloads“, „Dokumente“ und „Schreibtisch“ schützt. Lösung: die `.ccx` in den Ordner **Für alle Benutzer** verschieben (im Finder: Gehe zu → Ordner → `/Users/Shared`) und dort doppelklicken. Alternativ unter **Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff** den „Creative Cloud Helper“ erlauben (`/Library/Application Support/Adobe/Adobe Desktop Common/Core/Creative Cloud Helper.app`).
+**Fehlercode -2 beim Doppelklick (Mac)?** Die Creative Cloud darf die Datei dann nicht lesen, weil macOS die Ordner „Downloads“, „Dokumente“ und „Schreibtisch“ schützt. Lösung: die `.ccx` in den Ordner **Für alle Benutzer** verschieben (im Finder: Gehe zu → Ordner → `/Users/Shared`) und dort doppelklicken. Dauerhaft lösen: unter **Systemeinstellungen → Datenschutz & Sicherheit → Festplattenvollzugriff** mit **+** den „Adobe Desktop Service“ hinzufügen (`/Library/Application Support/Adobe/Adobe Desktop Common/ADS/Adobe Desktop Service.app`, im Auswahlfenster mit Cmd+Umschalt+G hinspringen) und den Mac neu starten. Danach klappt der Doppelklick auch aus „Downloads“.
 
 ### Entwicklerversion laden
 
